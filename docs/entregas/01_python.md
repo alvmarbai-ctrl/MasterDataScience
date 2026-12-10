@@ -10,15 +10,18 @@
 
 ## 1. Qué datos necesitamos y para qué
 
-Tras evaluar las alternativas de la Actividad 0, elegimos **AgroSmart Predict** con el dataset `mohanty/PlantVillage` por su disponibilidad inmediata, acceso abierto sin bloqueos legales y alto volumen de registros reales (`162.916` muestras). Para abordar la detección temprana y análisis de incidencias fitosanitarias en cultivos necesitamos registros estructurados que asocien especies agrícolas con sus patologías foliares más frecuentes, así como variables climáticas que expliquen su aparición:
+Tras evaluar las alternativas de la Actividad 0, elegimos **AgroSmart Predict** con el dataset `mohanty/PlantVillage` por su disponibilidad inmediata, acceso abierto sin bloqueos legales y alto volumen de registros reales (`162.916` muestras). Para abordar el proyecto estructuramos los datos en **dos bloques analíticos independientes**, evitando mezclar variables sin vínculo causal directo:
 
-- **Datos confirmados (fuente principal y fuentes complementarias):**
+- **Bloque 1 — Reconocimiento visual de patologías foliares (Fuentes H, A y B):**
   - **Fuente H — `mohanty/PlantVillage` (Hugging Face):** catálogo completo (`162.916` registros repartidos en `train` y `test`), del cual extraemos la especie de cultivo, el diagnóstico de enfermedad, el estado sano/enfermo y el tipo de procesamiento de imagen.
   - **Fuentes A y B — Datasets de PlantVillage en Kaggle** (`mohitsingh1804/plantvillage` con `54.305` imágenes y `adilmubashirchaudhry/plant-village-dataset` con `61.914` archivos / `20.638` imágenes únicas): aportan los ficheros físicos de hojas en color y permiten auditar solapamientos entre repositorios.
+  - *Objetivo del bloque:* entrenar y evaluar modelos capaces de reconocer si una hoja está sana o presenta una enfermedad concreta.
+- **Bloque 2 — Contexto agrometeorológico regional (Fuente C):**
   - **Fuente C — Open-Meteo Historical Weather API:** serie histórica horaria (`262.920` registros entre `2018-01-01` y `2023-12-31`) de temperatura, humedad relativa y precipitación en 5 regiones agrícolas de referencia.
-- **Datos pendientes / limitaciones detectadas:**
-  - La versión del dataset en Hugging Face almacena las rutas jerárquicas y etiquetas del catálogo (`text`), pero no incluye directamente los tensores de píxeles (cubiertos mediante las fuentes de Kaggle si el modelo final requiere visión artificial directa).
-  - Ninguna fuente de imágenes incluye coordenadas GPS ni fecha exacta de captura, por lo que **no es posible cruzar clima e imagen a nivel de hoja individual**. El cruce en SQL se diseña por **cultivo → región agrícola de referencia** (hipótesis de trabajo en la Sección 4).
+  - *Objetivo del bloque:* caracterizar de forma descriptiva las condiciones ambientales favorables al desarrollo de patologías (por ejemplo, acumulación de horas con humedad ≥ 90 %).
+- **Separación metodológica y limitaciones detectadas:**
+  - La versión del dataset en Hugging Face almacena las rutas jerárquicas y etiquetas del catálogo (`text`), sin tensores de píxeles (cubiertos mediante las fuentes de Kaggle).
+  - **No cruce imagen–clima:** ninguna fuente de fotografías incluye coordenadas GPS ni fecha de captura. Por ello, **no se cruzan ni se utilizan los datos meteorológicos para explicar los casos individuales de las fotos**; ambos bloques se mantienen separados tanto en la capa Silver (`plantvillage_silver.csv` y `openmeteo_daily_silver.csv`) como en el modelado posterior.
   - Por buenas prácticas de versionado (`.gitignore`), ni las imágenes ni los ficheros CSV completos se suben a GitHub, sino el código reproducible que los genera automáticamente.
 
 ---
@@ -42,7 +45,7 @@ Tras evaluar las alternativas de la Actividad 0, elegimos **AgroSmart Predict** 
 - **Frecuencia y cobertura:**
   - *Frecuencia:* Dataset histórico estático (no tiene actualización periódica ni en tiempo real).
   - *Cobertura:* Abarca **14 especies agrícolas** (tomate, naranja, soja, uva, maíz, manzana, patata, frambuesa, etc.) y **38 clases** entre patologías fúngicas, bacterianas y víricas, además de muestras sanas.
-  - *Adecuación al producto:* Es idóneo para construir la base taxonómica de cultivos y patologías, entrenar modelos de clasificación o análisis de prevalencia de enfermedades, aunque requiere complementarse con fuentes meteorológicas para monitorización climática.
+  - *Adecuación al producto:* Es idóneo para construir la base taxonómica de cultivos y patologías y entrenar clasificadores visuales.
 - **Granularidad y variables:**
   - *Unidad de registro (fila):* Una imagen catalogada de una hoja de cultivo en una variante específica (`Color`, `Grayscale` o `Segmented`).
   - *Identificadores:* Clave compuesta por (`tipo_imagen`, `cultivo`, `enfermedad`, `nombre_archivo`).
@@ -84,7 +87,7 @@ Al inspeccionar la muestra completa descargada (`129.783` filas en `train` y `33
 - **Estructura original:** El dataset original solo contiene una columna (`text`) con rutas tipo `Raw/Color/Raspberry___Healthy/A37F34F7-022D-46...`. Fue necesario parsear esa cadena por `/` y `___` para obtener variables analizables.
 - **Valores ausentes y formatos:** Se verificaron `0` valores nulos en `text` y se comprobó que `0` registros presentaban una estructura de carpetas distinta a 4 niveles.
 - **Duplicados:** Se detectaron `0` registros duplicados exactos.
-- **Distribución y desbalanceo de clases:** Como muestra el gráfico exploratorio, existe un fuerte desbalanceo entre cultivos (*Tomato* concentra `54.480` registros, seguido de *Orange* con `16.521` y *Soybean* con `15.270`, frente a cultivos minoritarios como *Raspberry* con `1.113`). Asimismo, predominan las hojas con patología frente a las hojas sanas (`27,78 %` sanas frente a `72,22 %` enfermas). Por último, el catálogo triplica registros al incluir variantes `Segmented` (`54.306`), `Color` (`54.305`) y `Grayscale` (`54.305`), lo cual debe filtrarse en SQL para no contar tres veces la misma hoja.
+- **Distribución y desbalanceo de clases:** Como muestra el gráfico exploratorio, existe un fuerte desbalanceo entre cultivos (*Tomato* concentra `54.480` registros, seguido de *Orange* con `16.521` y *Soybean* con `15.270`, frente a cultivos minoritarios como *Raspberry* con `1.113`). Asimismo, predominan las hojas con patología frente a las hojas sanas (`27,78 %` sanas frente a `72,22 %` enfermas). Por último, el catálogo triplica registros al incluir variantes `Segmented` (`54.306`), `Color` (`54.305`) y `Grayscale` (`54.305`), lo cual debe filtrarse antes de entrenar para no contar tres veces la misma hoja.
 
 ![Resumen EDA PlantVillage](../img/eda_plantvillage.png)
 
@@ -102,12 +105,12 @@ Al inspeccionar la muestra completa descargada (`129.783` filas en `train` y `33
 | **Resolución de imagen** | No disponible (solo rutas) | 256×256 px (muestra de 300) | 256×256 px (muestra de 300) |
 | **Splits** | `train` 129.783 / `test` 33.133 | `train` 43.444 / `val` 10.861 | `train` 14.437 / `val` 2.073 / `test` 4.128 / sin split 41.276 |
 
-- **Solapamiento entre fuentes (imágenes base en color):** Al comparar los nombres de archivo sin extensión ni mayúsculas (`nombre_clave`):
+- **Solapamiento entre fuentes y riesgo de fuga de datos (*data leakage*):** Al comparar los identificadores de hoja física (`clave_hoja`):
   - **H (`Color`) ∩ A:** **54.305 de 54.305 (100 %)** — la fuente A contiene exactamente las mismas imágenes en color catalogadas en H.
   - **A ∩ B y H (`Color`) ∩ B:** **20.634 de 20.638 (99,98 %)** — B es prácticamente un subconjunto de A y H, aportando solo **4 imágenes distintas**.
-  - **Total de imágenes físicas únicas (`es_canonica = True`):** **54.309** hojas únicas en todo el repositorio unificado (`129.244` filas base marcadas como solapadas entre fuentes).
-- **Splits incompatibles:** A divide 80/20, B divide 70/10/20 y H divide ~80/20. Mezclar fuentes sin filtrar por `es_canonica` o sin re-particionar provocaría fuga de datos (*data leakage*).
-- **Clima histórico (Fuente C):**
+  - **Total de hojas físicas únicas (`clave_hoja`):** **54.305** hojas distintas (`54.309` filas marcadas con `es_canonica = True`; `129.244` filas base marcadas como solapadas entre fuentes).
+  - **Incompatibilidad de particiones originales:** H, A y B reparten las mismas fotografías de forma distinta entre `train`, `val` y `test`. Si se entrenara usando los splits originales sin deduplicar por hoja física, la misma fotografía aparecería tanto en entrenamiento como en evaluación.
+- **Clima histórico (Fuente C — bloque independiente):**
   - **Filas horarias:** `262.920` (5 regiones × 2.191 días × 24 h) con `0` valores nulos, `0` duplicados por `(region, fecha_hora)` y `0` días incompletos (`10.955` días completos en Silver).
   - **Rangos físicos:** Temperatura de `−31,6` a `45,6 °C`, humedad relativa de `4` a `100 %` y precipitación máxima de `34,1 mm/h`, todos meteorológicamente plausibles.
 
@@ -125,24 +128,18 @@ Al inspeccionar la muestra completa descargada (`129.783` filas en `train` y `33
    - Descompone la ruta en `tipo_imagen`, `cultivo`, `enfermedad` y `nombre_archivo`, y crea la variable booleana `es_sana`.
    - Normaliza las cadenas de `cultivo` y `enfermedad` sustituyendo guiones bajos (`_`) por espacios.
    - Filtra rutas mal formadas (si las hubiera) y elimina duplicados exactos.
-3. **Validación y salida:** Ejecuta aserciones automáticas (`assert`) verificando 0 nulos, 0 duplicados por clave compuesta y tipos de datos correctos, generando la capa Silver limpia.
+3. **Validación y salida:** Ejecuta aserciones automáticas (`assert`) verificando 0 nulos, 0 duplicados por clave compuesta y tipos de datos correctos.
 
-### 4.2 Pipeline unificado de 4 fuentes y clima (`notebooks/02_eda_fuentes_clima.ipynb`)
+### 4.2 Pipeline unificado y control anti-fuga (`notebooks/02_eda_fuentes_clima.ipynb`)
 
-1. **Unificación de catálogos de imagen (H + A + B):**
-   - Convierte las tres fuentes a un esquema común y parsea clases probando los separadores `___`, `__` y `_`.
-   - Normaliza nombres de cultivo (`Corn_(maize)` → `Corn`, `Pepper,_bell` → `Pepper Bell`, `Cherry_(including_sour)` → `Cherry`) y armoniza los nombres de enfermedad entre fuentes mediante una clave sin símbolos ni mayúsculas.
+1. **Bloque 1 — Catálogo de imágenes y partición sin fuga de datos (`plantvillage_silver.csv`):**
+   - Convierte H, A y B a un esquema común y parsea clases probando los separadores `___`, `__` y `_`.
+   - Normaliza nombres de cultivo (`Corn_(maize)` → `Corn`, `Pepper,_bell` → `Pepper Bell`, `Cherry_(including_sour)` → `Cherry`) y armoniza las etiquetas de enfermedad entre fuentes.
    - Elimina los `41.276` duplicados internos de B conservando prioritariamente los registros con `split`.
-   - Marca `duplicado_entre_fuentes` (`129.244` registros) y selecciona **una fila canónica por imagen física** (`es_canonica = True`, `54.309` registros) según el orden de prioridad `kaggle_A` > `hf_mohanty` > `kaggle_B`, sin borrar filas para permitir consultas flexibles en SQL.
-2. **Agregación climática y tabla puente (`cultivo → región`):**
-   - Agrega los `262.920` registros horarios a `10.955` registros diarios (`temp_max_c`, `temp_min_c`, `temp_media_c`, `humedad_media_pct`, `precipitacion_mm` y `horas_hr_ge90` como indicador de horas/día con humedad ≥ 90 % favorable para hongos foliares).
-   - Asigna a cada uno de los **14 cultivos** su región productora de referencia (`cultivo_region_silver.csv`):
-     - **Pennsylvania (State College):** Apple, Cherry, Peach, Potato, Blueberry, Raspberry, Squash
-     - **Iowa (Ames):** Corn, Soybean
-     - **Florida (Lake Alfred):** Orange
-     - **California (Salinas):** Tomato, Strawberry, Pepper Bell
-     - **California (Napa):** Grape
-3. **Validación y exportación:** Verifica mediante `assert` 0 nulos, 0 duplicados por clave, cobertura `14 / 14` cultivos con región, tipos booleanos correctos y rangos físicos válidos en clima, exportando `plantvillage_silver.csv`, `openmeteo_daily_silver.csv` y `cultivo_region_silver.csv`.
+   - Identifica cada hoja física mediante `clave_hoja` (`cultivo + enfermedad + nombre de archivo sin extensión ni mayúsculas`, totalizando **54.305 hojas físicas únicas**), marca `duplicado_entre_fuentes` (`129.244` registros) y selecciona las filas canónicas en color (`es_canonica = True`, `54.309` registros) según el orden de prioridad `kaggle_A` > `hf_mohanty` > `kaggle_B`.
+   - **Partición limpia agrupada por hoja física (`split_modelo`):** Sobre las `54.305` hojas físicas únicas (`54.309` filas canónicas) genera una partición estratificada por clase (`cultivo + enfermedad`) en **`train` (`38.015` filas, 70 %)**, **`val` (`8.146` filas, 15 %)** y **`test` (`8.148` filas, 15 %)**, marcando el resto de variantes y copias como `excluida_duplicada` (`183.550` filas). Verifica mediante bloques `assert` que **0 hojas físicas** se repiten entre `train`, `val` y `test` (solapamiento `0 / 0 / 0`).
+2. **Bloque 2 — Serie climática diaria independiente (`openmeteo_daily_silver.csv`):**
+   - Agrega los `262.920` registros horarios a `10.955` registros diarios en 5 regiones agrícolas de referencia (`temp_max_c`, `temp_min_c`, `temp_media_c`, `humedad_media_pct`, `precipitacion_mm` y `horas_hr_ge90` como indicador de riesgo fúngico con humedad ≥ 90 %), manteniendo este fichero completamente desacoplado de las imágenes.
 
 ---
 
@@ -158,22 +155,22 @@ Al inspeccionar la muestra completa descargada (`129.783` filas en `train` y `33
 | **Duplicados** | 0 | 0 | Verificados 0 duplicados por clave compuesta |
 | **Consistencia textual** | Rutas crudas con `___` | Categorías limpias y tipadas | Normalización de texto sin alterar UUIDs |
 
-### 5.2 Resultados en el repositorio unificado (4 fuentes + clima)
+### 5.2 Resultados en el repositorio unificado (dos bloques independientes)
 
 | Métrica / Aspecto | Capa Raw (Unificada) | Capa Silver (Unificada) | Acción realizada |
 | :--- | :--- | :--- | :--- |
 | **Catálogo de imágenes (filas)** | 279.135 (H 162.916 + A 54.305 + B 61.914) | **237.859** (H 162.916 + A 54.305 + B 20.638) | Eliminados 41.276 duplicados internos de B; 0 descartes por formato |
-| **Imágenes físicas únicas (`es_canonica`)** | — | **54.309** (`129.244` marcadas solapadas) | Deduplicación lógica entre fuentes sin borrar variantes de H |
-| **Columnas de imágenes** | 2 en H / 8 en A y B (12 en unión raw) | **13** (`plantvillage_silver.csv`) | Parseo taxonómico, `es_sana`, `region_asociada` y flags de duplicado |
-| **Clima (filas)** | 262.920 (horario) | **10.955** (diario en 5 regiones) | Agregación diaria y cálculo de `horas_hr_ge90` (0 días incompletos) |
-| **Cobertura cultivo → región** | Sin cruce definido | **14 / 14 cultivos** (`cultivo_region_silver.csv`) | Tabla puente generada y validada para joins en SQL |
+| **Hojas físicas únicas (`clave_hoja`)** | — | **54.305 hojas** (`54.309` filas canónicas) | Deduplicación lógica entre fuentes y variantes de color |
+| **Partición anti-fuga (`split_modelo`)** | Splits incompatibles entre H, A y B | **train 38.015 / val 8.146 / test 8.148** | Partición estratificada 70/15/15 por `clave_hoja` (**0 solapamiento**) |
+| **Columnas de imágenes** | 2 en H / 8 en A y B (12 en unión raw) | **14** (`plantvillage_silver.csv`) | Parseo taxonómico, `es_sana`, `clave_hoja`, `es_canonica` y `split_modelo` |
+| **Clima diario independiente** | 262.920 (horario) | **10.955** (diario en 5 regiones) | Agregación diaria desacoplada de las fotos (`openmeteo_daily_silver.csv`) |
 | **Valores nulos / Duplicados clave** | 0 nulos / 41.276 duplicados en B | **0 nulos / 0 duplicados** | Validado mediante bloques `assert` |
 
 ### Viabilidad y limitaciones para AgroSmart Predict
 
-- **Viabilidad:** Confirmada para construir el catálogo estructurado de cultivos y enfermedades, analizar prevalencias en SQL cruzadas con indicadores climáticos regionales y entrenar modelos de clasificación filtrando por `es_canonica = TRUE`.
+- **Viabilidad:** Confirmada. Disponemos de un dataset limpio de **54.305 hojas físicas únicas** particionadas sin fuga de datos (`split_modelo`: `38.015` train / `8.146` val / `8.148` test) para entrenar y evaluar el reconocedor visual de enfermedades, y de una serie climática diaria independiente para contextualizar condiciones ambientales de riesgo.
 - **Limitaciones y sesgos:**
   1. **Sesgo de laboratorio:** Las imágenes de PlantVillage fueron tomadas en condiciones controladas con fondo uniforme, por lo que un modelo entrenado solo con ellas puede perder precisión en fotos reales tomadas a pie de campo.
-  2. **Cruce clima-imagen indirecto:** Al carecer las imágenes de geolocalización y fecha exacta de captura, la asociación con el clima histórico de Open-Meteo se realiza a nivel de `cultivo → región de referencia`, por lo que las conclusiones serán de tendencia regional y no causales por hoja individual.
+  2. **Imposibilidad de explicar casos individuales con clima:** Al carecer las fotografías de fecha y coordenadas GPS, el bloque meteorológico de Open-Meteo se utiliza únicamente como contexto ambiental regional y nunca como variable explicativa directa de cada hoja fotografiada.
   3. **Datos climáticos de reanálisis:** Open-Meteo ofrece estimaciones en malla geográfica en lugar de mediciones directas de estaciones meteorológicas a pie de parcela.
-  4. **Redundancia entre repositorios:** Las fuentes A y H comparten el 100 % de las imágenes base en color y B está contenida al 99,98 %, por lo que es obligatorio filtrar por `es_canonica = TRUE` en consultas analíticas y particiones de entrenamiento.
+  4. **Redundancia entre repositorios:** Las fuentes A y H comparten el 100 % de las imágenes base en color y B está contenida al 99,98 %, por lo que todo entrenamiento o evaluación debe filtrarse estrictamente por `es_canonica = TRUE` y usar `split_modelo`.
